@@ -1,0 +1,10 @@
+.env
+.python-path
+.venv/
+__pycache__/
+*.pyc
+*.tmp
+cache/
+*.intel
+!zeek/*.zeek
+.idea

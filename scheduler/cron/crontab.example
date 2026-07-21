@@ -1,0 +1,4 @@
+# WhoisFreaks -> Zeek NRD daily sync.
+# Runs at 18:30 UTC, after both ccTLD (~03:00 UTC) and gTLD (~17:00 UTC) files
+# are published. Logs to syslog under the wf-zeek-nrd tag.
+30 18 * * * root /opt/wf-zeek-nrd-feed/scheduler/cron/wf-zeek-nrd-sync 2>&1 | logger -t wf-zeek-nrd

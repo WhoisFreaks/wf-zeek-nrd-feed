@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# wf-zeek-nrd-sync -- daily refresh wrapper. Self-locating and venv-aware, so it
+# works wherever you cloned the repo and on any OS with a POSIX shell + cron.
+set -euo pipefail
+
+# Resolve the repo root from this script's own location (…/scheduler/cron/).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+
+# Load environment (API key, paths) without echoing it.
+if [ -f "$REPO_DIR/.env" ]; then
+    set -a; . "$REPO_DIR/.env"; set +a
+fi
+
+# Prefer the interpreter install.sh recorded (the virtualenv); else system python3.
+if [ -f "$REPO_DIR/.python-path" ]; then
+    PY="$(cat "$REPO_DIR/.python-path")"
+    [ -x "$PY" ] || PY="python3"
+else
+    PY="python3"
+fi
+
+# ccTLD files land ~03:00 UTC, gTLD ~17:00 UTC; a single daily run after both
+# are published keeps the window current. Fetches only missing days.
+"$PY" "$REPO_DIR/src/fetch_nrd_feed.py"
+
+# Nudge Zeek (no-op on standalone where intel auto-reloads).
+"$PY" "$REPO_DIR/scripts/reload_zeek.py"

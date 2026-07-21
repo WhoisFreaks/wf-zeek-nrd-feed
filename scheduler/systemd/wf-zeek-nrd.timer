@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the WhoisFreaks NRD -> Zeek refresh daily
+
+[Timer]
+# 18:30 UTC, after both ccTLD (~03:00) and gTLD (~17:00) files publish.
+OnCalendar=*-*-* 18:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

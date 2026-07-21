@@ -1,0 +1,15 @@
+# Install: copy both units to /etc/systemd/system/, then:
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now wf-zeek-nrd.timer
+# Adjust ExecStart path and User to match your clone location and run user.
+[Unit]
+Description=WhoisFreaks NRD -> Zeek intel refresh
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The wrapper self-locates the repo and loads .env; point it at your clone:
+ExecStart=/opt/wf-zeek-nrd-feed/scheduler/cron/wf-zeek-nrd-sync
+# Run as a non-root user that owns the cache dir (recommended):
+# User=zeek
