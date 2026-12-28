@@ -21,8 +21,6 @@ else
 fi
 
 # ccTLD files land ~03:00 UTC, gTLD ~17:00 UTC; a single daily run after both
-# are published keeps the window current. Fetches only missing days.
+# are published keeps the window current. Fetches only missing days. Zeek reloads
+# the file on its own.
 "$PY" "$REPO_DIR/src/fetch_nrd_feed.py"
-
-# Nudge Zeek (no-op on standalone where intel auto-reloads).
-"$PY" "$REPO_DIR/scripts/reload_zeek.py"

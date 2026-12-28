@@ -149,8 +149,9 @@ done
 # --------------------------------------------------------------------------
 echo "==> Installing Zeek policy into $SITE_DIR/whoisfreaks-nrd"
 priv_mkdir "$SITE_DIR/whoisfreaks-nrd"
-priv_install "$REPO_DIR/zeek/whoisfreaks-nrd.zeek" "$SITE_DIR/whoisfreaks-nrd/whoisfreaks-nrd.zeek"
-priv_install "$REPO_DIR/zeek/__load__.zeek"        "$SITE_DIR/whoisfreaks-nrd/__load__.zeek"
+for script in whoisfreaks-nrd.zeek whoisfreaks-nrd-cluster.zeek __load__.zeek; do
+    priv_install "$REPO_DIR/zeek/$script" "$SITE_DIR/whoisfreaks-nrd/$script"
+done
 
 echo "==> Ensuring local.zeek loads the policy"
 append_line "@load whoisfreaks-nrd" "$SITE_DIR/local.zeek"
@@ -194,9 +195,8 @@ cat <<EOF
   2. set -a; . "$REPO_DIR/.env"; set +a
   3. $PYBIN scripts/verify_endpoint.py          # confirm the endpoint works
   4. $PYBIN src/fetch_nrd_feed.py --backfill     # first full-window fetch
-  5. Reload Zeek:
-       standalone -> restart Zeek once (intel auto-reloads thereafter)
-       cluster    -> zeekctl deploy   (or: $PYBIN scripts/reload_zeek.py)
+  5. Restart Zeek once (zeekctl deploy, or restart it by hand).
+     It reloads the intel file on its own after that.
   6. Schedule the daily refresh -- see scheduler/ (cron, systemd, or Windows)
 
 Matches appear in intel.log as note=WhoisFreaks_NRD::Domain_Hit.
