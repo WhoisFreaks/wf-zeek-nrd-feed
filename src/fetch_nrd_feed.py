@@ -9,6 +9,8 @@ What it does on each run:
   3. Expire cache files that have aged out of the window.
   4. Merge the whole window into a deduplicated {domain: first_seen_date} map.
   5. Write a Zeek Intel-format file (tab-separated, #fields header) atomically.
+     Domains that left the window since the last run are written once more with
+     meta.remove=T, because Zeek only drops an indicator when it is told to.
 
 Zeek watches the intel file it loaded and hot-reloads on change, so on a
 standalone sensor rewriting the file is all that's needed. On a cluster /
@@ -29,6 +31,7 @@ import logging
 import os
 import sys
 import tempfile
+from collections.abc import Iterator
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -92,37 +95,76 @@ def _parse_domains(body: str) -> set[str]:
 # --------------------------------------------------------------------------
 # Write Zeek Intel file
 # --------------------------------------------------------------------------
+INTEL_FIELDS = (
+    "indicator", "indicator_type", "meta.source", "meta.desc", "meta.url", "meta.remove",
+)
+
+
+def departed_domains(first_seen: dict[str, str], path: Path) -> Iterator[tuple[str, str]]:
+    """
+    Yield (domain, source) for each live row in the intel file at `path` whose
+    domain is no longer in the window. Rows already marked for removal are
+    skipped, so each domain is removed once and the file does not keep growing.
+
+    Reads line by line, and also accepts files written before meta.remove existed.
+    """
+    if not path.exists():
+        return
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        header = fh.readline().rstrip("\n").split("\t")
+        if header[0] != "#fields":
+            logger.warning("%s has no #fields header, cannot tell which domains left", path)
+            return
+        columns = header[1:]
+        for line in fh:
+            row = dict(zip(columns, line.rstrip("\n").split("\t")))
+            domain, source = row.get("indicator"), row.get("meta.source")
+            if not domain or not source or row.get("meta.remove") == "T":
+                continue
+            if domain not in first_seen:
+                yield domain, source
+
+
 def write_intel_file(first_seen: dict[str, str], out_path: Path) -> int:
     """
     Write the merged domain map as a Zeek Intel file (atomic replace).
 
     Format (tab-separated, per the Zeek Intel framework):
-        #fields<TAB>indicator<TAB>indicator_type<TAB>meta.source<TAB>meta.desc<TAB>meta.url
-        example.com<TAB>Intel::DOMAIN<TAB>WhoisFreaks-NRD<TAB>NRD first seen 2026-07-15<TAB>-
+        #fields<TAB>indicator<TAB>indicator_type<TAB>meta.source<TAB>meta.desc<TAB>meta.url<TAB>meta.remove
+        example.com<TAB>Intel::DOMAIN<TAB>WhoisFreaks-NRD<TAB>NRD first seen 2026-07-15<TAB>-<TAB>F
+        old.com<TAB>Intel::DOMAIN<TAB>WhoisFreaks-NRD<TAB>-<TAB>-<TAB>T
 
     meta.desc carries the first-seen date so an analyst reading intel.log can
     tell how fresh the matched domain is without a second lookup.
+
+    meta.remove=T makes Zeek drop the domain, for our source only. Zeek keeps
+    indicators that merely disappear from the file, so without these rows its
+    memory grows until it restarts. Returns the number of live domains.
     """
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    header = "#fields\tindicator\tindicator_type\tmeta.source\tmeta.desc\tmeta.url\n"
+    header = "\t".join(("#fields", *INTEL_FIELDS)) + "\n"
     source = config.INTEL_SOURCE
 
     fd, tmp = tempfile.mkstemp(dir=str(out_path.parent), suffix=".tmp")
-    count = 0
+    count = removed = 0
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(header)
             for domain in sorted(first_seen):
                 day = first_seen[domain]
                 desc = f"NRD first seen {day}"
-                fh.write(f"{domain}\tIntel::DOMAIN\t{source}\t{desc}\t-\n")
+                fh.write(f"{domain}\tIntel::DOMAIN\t{source}\t{desc}\t-\tF\n")
                 count += 1
+            # Still the previous file: os.replace() only happens below.
+            for domain, old_source in departed_domains(first_seen, out_path):
+                fh.write(f"{domain}\tIntel::DOMAIN\t{old_source}\t-\t-\tT\n")
+                removed += 1
         os.replace(tmp, out_path)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
 
-    logger.info("wrote %d indicators -> %s", count, out_path)
+    logger.info("wrote %d indicators, %d removals -> %s", count, removed, out_path)
     return count
 
 

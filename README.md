@@ -43,7 +43,8 @@ files.whoisfreaks.com  ──►    fetch_nrd_feed.py (daily cron)     ──►
 3. **Merge** — every cached day inside the retention window is merged into one deduplicated set,
    each domain tagged with the **earliest** date it appeared (its "age").
 4. **Write** — the merged set is written as a Zeek Intel file (tab-separated, `#fields` header,
-   `Intel::DOMAIN` indicators) via an atomic replace.
+   `Intel::DOMAIN` indicators) via an atomic replace. Domains that left the window since the last
+   run are written once more with `meta.remove` set to `T`, so Zeek drops them from memory.
 5. **Match** — `zeek/whoisfreaks-nrd.zeek` registers that file with `Intel::read_files`. Zeek
    watches the file and hot-reloads on change, then raises a `WhoisFreaks_NRD::Domain_Hit` notice
    on any hit, carrying the first-seen date in the message.
@@ -141,8 +142,9 @@ Then load it:
   sudo /opt/zeek/bin/zeekctl deploy         # installs config + intel, (re)starts capture
   sudo /opt/zeek/bin/zeekctl status         # node should read "running"
   ```
-  After the first deploy the intel file hot-reloads on its own whenever the fetcher rewrites it.
-  (`scripts/reload_zeek.py` runs `zeekctl deploy` for you from the scheduler.)
+  The scheduled job runs `zeekctl deploy` again after each fetch (`scripts/reload_zeek.py`). On a
+  cluster, keep that daily restart: the manager hot-reloads the file on its own, but workers can miss
+  some of a large update until they restart. The job needs permission to run `zeekctl`.
 
 - **Standalone (no zeekctl):** just run Zeek on the interface with the policy loaded:
   ```bash
@@ -166,6 +168,11 @@ network generates DNS / TLS / HTTP traffic to newly registered domains.
 
 Then install the daily refresh — cron, systemd, or Windows Task, see `scheduler/`.
 
+### Updating an existing install
+
+After `git pull`, run `./install.sh` again and restart Zeek (`sudo /opt/zeek/bin/zeekctl deploy`), so
+that Zeek loads the matching policy script. Your `.env` is kept, including its `NRD_RETENTION_DAYS`.
+
 ## Confirm the endpoint before you rely on it
 
 `NRD_BASE_URL` defaults to `https://files.whoisfreaks.com/v3.1/download/domainer`, verified against
@@ -186,7 +193,7 @@ Everything is environment-driven (`.env`). Names match the sibling repos.
 | `WHOISFREAKS_API_KEY` | *(required)* | Your API key. Never commit it. |
 | `NRD_BASE_URL` | `https://files.whoisfreaks.com/v3.1/download/domainer` | Feed base URL. |
 | `NRD_WHOIS` | `false` | `false` = domains-only list (what we need); `true` = WHOIS-enriched. |
-| `NRD_RETENTION_DAYS` | `30` | Days of NRD history kept in the live intel file. |
+| `NRD_RETENTION_DAYS` | `10` | Days of NRD history kept in the live intel file. |
 | `NRD_CACHE_DIR` | `/var/lib/wf-zeek-nrd/cache` | Per-day feed cache. |
 | `NRD_OUTPUT_FILE` | `/opt/zeek/share/zeek/site/intel/whoisfreaks-nrd.intel` | The Zeek Intel file. |
 | `NRD_INTEL_SOURCE` | `WhoisFreaks-NRD` | `meta.source` in each row; must match `nrd_source` in the Zeek script. |
@@ -194,20 +201,23 @@ Everything is environment-driven (`.env`). Names match the sibling repos.
 
 ## Tuning the window (read this before going to production)
 
-WhoisFreaks publishes roughly **250,000–300,000 domains per day**. The Intel framework holds every
+WhoisFreaks publishes roughly **550,000 domains per day**. The Intel framework holds every
 indicator in memory, so the retention window is a direct RAM tradeoff on the Zeek side:
 
-| Window | Approx. indicators | Rough Zeek RAM* |
-|---|---|---|
-| 7 days | ~1.8M | ~0.3–0.5 GB |
-| 14 days | ~3.7M | ~0.6–1 GB |
-| 30 days | ~8M | ~1.5–2 GB |
+| Window | Domains | Standalone sensor | Cluster manager | Each cluster worker |
+|---|---|---|---|---|
+| 7 days | 3.9M | 5 GB | 7 GB | 2 GB |
+| 10 days (default) | 5.5M | 7 GB | 9 GB | 3 GB |
+| 14 days | 7.7M | 10 GB | 13 GB | 4 GB |
+| 30 days | 16.6M | 20 GB | 28 GB | 8 GB |
 
-\* Ballpark; depends on Zeek version and what else the manager loads. Measure on your own sensor.
+For every million domains that is 1.2 GB on a standalone sensor, 1.7 GB on a cluster's manager and
+0.5 GB on each worker. Measured on Zeek 9.0.2 with up to 750,000 domains on a standalone sensor and
+350,000 on a cluster, then scaled up, so check the memory on your own sensor.
 
 If a sensor is memory-constrained, shorten `NRD_RETENTION_DAYS`, or drop `cctld` from
-`config.TLD_SETS` to run gTLD-only. On a cluster the intel store lives on the manager, so size the
-manager node accordingly.
+`config.TLD_SETS` to run gTLD-only. On a cluster the manager holds the full intel store and every
+worker holds the list of domains, so size both.
 
 ## What a hit looks like
 

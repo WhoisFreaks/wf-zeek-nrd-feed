@@ -8,6 +8,8 @@
 ##!     Host headers, TLS SNI, X.509 cert CN/SAN, etc.) into the framework.
 ##!   * Intel::read_files ingests our tab-separated indicator file and hot-reloads
 ##!     it whenever fetch_nrd_feed.py rewrites it.
+##!   * @load policy/frameworks/intel/removal  drops the domains that left the
+##!     window, which the fetcher marks with meta.remove=T.
 ##!   * The Intel::match handler below turns every NRD hit into a
 ##!     WhoisFreaks_NRD::Domain_Hit notice, carrying the first-seen date that the
 ##!     fetcher wrote into meta.desc.
@@ -19,6 +21,7 @@
 @load base/frameworks/intel
 @load base/frameworks/notice
 @load frameworks/intel/seen
+@load policy/frameworks/intel/removal
 
 module WhoisFreaks_NRD;
 
@@ -42,6 +45,24 @@ export {
 # framework), so on a standalone sensor a daily cron that just rewrites the
 # file is enough -- no restart required.
 redef Intel::read_files += { WhoisFreaks_NRD::nrd_intel_file };
+
+# T once Zeek has read the whole indicator file for the first time.
+global initial_load_done = F;
+
+event Input::end_of_data(name: string, source: string)
+    {
+    if ( source == nrd_intel_file )
+        initial_load_done = T;
+    }
+
+# After a restart Zeek holds none of the domains marked for removal, and would
+# log "Tried to remove non-existing item" for each one. Skip them on that first
+# read. Runs before the removal script's own hook, and only for our source.
+hook Intel::filter_item(item: Intel::Item) &priority=5
+    {
+    if ( ! initial_load_done && item$meta$remove && item$meta$source == nrd_source )
+        break;
+    }
 
 event Intel::match(s: Intel::Seen, items: set[Intel::Item])
     {
