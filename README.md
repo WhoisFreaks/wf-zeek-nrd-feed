@@ -142,9 +142,14 @@ Then load it:
   sudo /opt/zeek/bin/zeekctl deploy         # installs config + intel, (re)starts capture
   sudo /opt/zeek/bin/zeekctl status         # node should read "running"
   ```
-  The scheduled job runs `zeekctl deploy` again after each fetch (`scripts/reload_zeek.py`). On a
-  cluster, keep that daily restart: the manager hot-reloads the file on its own, but workers can miss
-  some of a large update until they restart. The job needs permission to run `zeekctl`.
+  On a single sensor (`type=standalone`) no more restarts are needed: Zeek hot-reloads the file after
+  each fetch. On a cluster, the scheduled job runs `zeekctl deploy` once a day
+  (`scripts/reload_zeek.py`), because workers can miss some domains of a large update. The job needs
+  permission to run `zeekctl`.
+
+  > **Known limit on clusters:** with Zeek 9.0.2 and 1 to 2 million domains, workers got only 80 to
+  > 90% of the list in our tests, also after a restart. With 500,000 domains they got all of it. A
+  > single sensor always had the full list.
 
 - **Standalone (no zeekctl):** just run Zeek on the interface with the policy loaded:
   ```bash
@@ -206,14 +211,16 @@ indicator in memory, so the retention window is a direct RAM tradeoff on the Zee
 
 | Window | Domains | Standalone sensor | Cluster manager | Each cluster worker |
 |---|---|---|---|---|
-| 7 days | 3.9M | 5 GB | 7 GB | 2 GB |
-| 10 days (default) | 5.5M | 7 GB | 9 GB | 3 GB |
-| 14 days | 7.7M | 10 GB | 13 GB | 4 GB |
-| 30 days | 16.6M | 20 GB | 28 GB | 8 GB |
+| 7 days | 3.9M | 7 GB | 7 GB | 2 GB |
+| 10 days (default) | 5.5M | 9 GB | 9 GB | 3 GB |
+| 14 days | 7.7M | 13 GB | 13 GB | 4 GB |
+| 30 days | 16.6M | 28 GB | 28 GB | 8 GB |
 
-For every million domains that is 1.2 GB on a standalone sensor, 1.7 GB on a cluster's manager and
-0.5 GB on each worker. Measured on Zeek 9.0.2 with up to 750,000 domains on a standalone sensor and
-350,000 on a cluster, then scaled up, so check the memory on your own sensor.
+For every million domains that is 1.7 GB on a standalone sensor, 1.7 GB on a cluster's manager and
+0.5 GB on each worker. A standalone sensor starts at 1.2 GB per million, rises at the first daily
+refresh and then stays level, so the table gives the higher figure. Measured on Zeek 9.0.2 with up to
+1 million domains on a standalone sensor and 350,000 on a cluster, then scaled up, so check the memory
+on your own sensor.
 
 If a sensor is memory-constrained, shorten `NRD_RETENTION_DAYS`, or drop `cctld` from
 `config.TLD_SETS` to run gTLD-only. On a cluster the manager holds the full intel store and every
@@ -241,7 +248,7 @@ src/fetch_nrd_feed.py      orchestrates cache sync + writes the Zeek Intel file 
 zeek/whoisfreaks-nrd.zeek  loads the intel file, sends 'seen' data, raises the notice
 zeek/__load__.zeek         package entry point (@load whoisfreaks-nrd)
 scripts/verify_endpoint.py one-shot check that NRD_BASE_URL + key work for your tier
-scripts/reload_zeek.py     cluster/Corelight reload (zeekctl deploy); no-op on standalone
+scripts/reload_zeek.py     daily restart of a zeekctl cluster; does nothing on standalone
 scheduler/cron/            daily refresh wrapper (self-locating, venv-aware) + crontab example
 scheduler/systemd/         systemd service + timer (modern Linux alternative to cron)
 scheduler/windows/         Windows Scheduled Task (fetcher-only dev/lab; Zeek itself isn't Windows)
