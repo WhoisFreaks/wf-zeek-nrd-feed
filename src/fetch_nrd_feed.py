@@ -12,9 +12,8 @@ What it does on each run:
      Domains that left the window since the last run are written once more with
      meta.remove=T, because Zeek only drops an indicator when it is told to.
 
-Zeek watches the intel file it loaded and hot-reloads on change, so on a
-standalone sensor rewriting the file is all that's needed. On a cluster /
-Corelight, run scripts/reload_zeek.py afterwards (see the cron unit).
+Zeek watches the intel file it loaded and hot-reloads on change, so rewriting the
+file is all that's needed, on a standalone sensor and on a cluster.
 
 Usage:
     export WHOISFREAKS_API_KEY=your_key
