@@ -159,7 +159,7 @@ append_line "@load whoisfreaks-nrd" "$SITE_DIR/local.zeek"
 # 5. Seed an empty intel file so Zeek loads cleanly before the first fetch
 # --------------------------------------------------------------------------
 if [ ! -f "$INTEL_FILE" ]; then
-    HEADER=$'#fields\tindicator\tindicator_type\tmeta.source\tmeta.desc\tmeta.url'
+    HEADER=$'#fields\tindicator\tindicator_type\tmeta.source\tmeta.desc\tmeta.url\tmeta.remove'
     if path_writable "$(dirname "$INTEL_FILE")"; then
         printf '%s\n' "$HEADER" > "$INTEL_FILE"
     else
@@ -178,7 +178,7 @@ if [ ! -f "$REPO_DIR/.env" ]; then
 WHOISFREAKS_API_KEY=
 NRD_BASE_URL=https://files.whoisfreaks.com/v3.1/download/domainer
 NRD_WHOIS=false
-NRD_RETENTION_DAYS=30
+NRD_RETENTION_DAYS=10
 NRD_CACHE_DIR=$CACHE_DIR
 NRD_OUTPUT_FILE=$INTEL_FILE
 NRD_INTEL_SOURCE=WhoisFreaks-NRD

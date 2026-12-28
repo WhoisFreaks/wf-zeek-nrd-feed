@@ -46,9 +46,9 @@ WHOIS_ENRICHED = get("NRD_WHOIS", "false")
 # How many days of daily NRD files to keep merged into the live intel file.
 # A domain stays "newly registered" (and stays in the feed) for this many days
 # after we first see it, then ages out. Larger windows catch slow-burn
-# infrastructure but cost RAM on the Zeek side (see docs/ARCHITECTURE.md --
-# roughly 250k-300k domains/day, so ~7-9M indicators at 30 days).
-NRD_RETENTION_DAYS = int(get("NRD_RETENTION_DAYS", "30"))
+# infrastructure but cost RAM on the Zeek side: at roughly 550k domains/day, 10
+# days is ~5.5M indicators and ~7 GB on a standalone sensor (table in README.md).
+NRD_RETENTION_DAYS = int(get("NRD_RETENTION_DAYS", "10"))
 
 # --- Filesystem locations --------------------------------------------------
 # Per-day cache of raw feed files (one gzip per feed per day). Survives across
