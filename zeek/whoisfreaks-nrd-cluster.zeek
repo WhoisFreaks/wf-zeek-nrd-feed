@@ -10,8 +10,8 @@
 ##!
 ##! For our own domains the manager therefore
 ##!   * sends batches instead of single domains, at a steady pace, and
-##!   * asks the workers for their count afterwards, and sends the full list
-##!     again to a worker that doesn't have all of it.
+##!   * asks the workers for their count afterwards, and sends the list again in
+##!     batches if one of them doesn't have all of it.
 ##! Other intel feeds keep using the framework's own way.
 ##!
 ##! This uses internals of the Intel framework that are the same in Zeek 8.0 to
@@ -34,7 +34,11 @@ export {
     ## How long after the last batch the workers are asked for their count.
     const check_delay = 30sec &redef;
 
-    ## How often a worker gets the full list again before we give up.
+    ## How long after the first load of the file the first batch goes out. The
+    ## workers need to be connected by then, or they miss it.
+    const start_delay = 10sec &redef;
+
+    ## How often the list is sent again before we give up.
     const max_resends = 3 &redef;
 }
 
@@ -44,7 +48,8 @@ module Intel;
 
 type NRDBatch: record {
     remove: bool;
-    domains: vector of string;
+    indicator_type: Type;
+    indicators: vector of string;
 };
 
 # Manager -> workers, and back.
@@ -57,10 +62,11 @@ global nrd_count_reply: event(node: string, held: count) &is_used;
 global nrd_queue: table[count] of NRDBatch;
 global nrd_queue_head = 0;      # next batch to send
 global nrd_queue_tail = 0;      # next free place
-global nrd_filling = NRDBatch($remove=F, $domains=vector());
+global nrd_filling = NRDBatch($remove=F, $indicator_type=DOMAIN, $indicators=vector());
 global nrd_sending = F;
 global nrd_check_scheduled = F;
-global nrd_resends: table[string] of count &default=0;
+global nrd_resends = 0;
+global nrd_first_load_done = F;
 
 event nrd_ask_for_counts()
     {
@@ -95,20 +101,29 @@ event nrd_send_next_batch()
     schedule WhoisFreaks_NRD::batch_interval { nrd_send_next_batch() };
     }
 
+function nrd_queue_batch(batch: NRDBatch)
+    {
+    nrd_queue[nrd_queue_tail] = batch;
+    ++nrd_queue_tail;
+    }
+
 function nrd_flush()
     {
-    if ( |nrd_filling$domains| == 0 )
+    if ( |nrd_filling$indicators| == 0 )
         return;
 
-    nrd_queue[nrd_queue_tail] = nrd_filling;
-    ++nrd_queue_tail;
-    nrd_filling = NRDBatch($remove=F, $domains=vector());
+    nrd_queue_batch(nrd_filling);
+    nrd_filling = NRDBatch($remove=F, $indicator_type=DOMAIN, $indicators=vector());
+    }
 
-    if ( ! nrd_sending )
-        {
-        nrd_sending = T;
-        event nrd_send_next_batch();
-        }
+function nrd_start_sending(delay: interval)
+    {
+    nrd_flush();
+    if ( nrd_sending )
+        return;
+
+    nrd_sending = T;
+    schedule delay { nrd_send_next_batch() };
     }
 
 function nrd_enqueue(domain: string, remove_it: bool)
@@ -119,8 +134,8 @@ function nrd_enqueue(domain: string, remove_it: bool)
         nrd_filling$remove = remove_it;
         }
 
-    nrd_filling$domains += domain;
-    if ( |nrd_filling$domains| >= WhoisFreaks_NRD::batch_size )
+    nrd_filling$indicators += domain;
+    if ( |nrd_filling$indicators| >= WhoisFreaks_NRD::batch_size )
         nrd_flush();
     }
 
@@ -168,8 +183,9 @@ event Input::end_of_data(name: string, source: string)
     if ( source != WhoisFreaks_NRD::nrd_intel_file )
         return;
 
-    nrd_flush();
-    clear_table(nrd_resends);
+    nrd_resends = 0;
+    nrd_start_sending(nrd_first_load_done ? 0sec : WhoisFreaks_NRD::start_delay);
+    nrd_first_load_done = T;
     }
 
 event nrd_count_reply(node: string, held: count)
@@ -178,17 +194,44 @@ event nrd_count_reply(node: string, held: count)
     if ( nrd_sending || held == want )
         return;
 
-    if ( nrd_resends[node] >= WhoisFreaks_NRD::max_resends )
+    if ( nrd_resends >= WhoisFreaks_NRD::max_resends )
         {
-        Reporter::warning(fmt("WhoisFreaks NRD: %s holds %d of %d domains", node, held, want));
+        Reporter::warning(fmt("WhoisFreaks NRD: %s holds %d of %d indicators", node, held, want));
         return;
         }
 
-    nrd_resends[node] = nrd_resends[node] + 1;
-    Reporter::info(fmt("WhoisFreaks NRD: %s holds %d of %d domains, sending the full list again",
+    ++nrd_resends;
+    Reporter::info(fmt("WhoisFreaks NRD: %s holds %d of %d indicators, sending the list again",
                        node, held, want));
-    Cluster::publish(Cluster::node_topic(node), new_min_data_store, min_data_store);
-    nrd_schedule_check();
+
+    if ( held > want )
+        {
+        # It missed removals. Only a full copy, which replaces its list, helps.
+        Cluster::publish(Cluster::node_topic(node), new_min_data_store, min_data_store);
+        nrd_schedule_check();
+        return;
+        }
+
+    # All workers get it. What they already have does no harm, and replies of
+    # other workers are ignored while batches are going out. The count includes
+    # other feeds, so send their indicators as well.
+    local parts: table[Type] of NRDBatch;
+    for ( [indicator, indicator_type] in min_data_store$string_data )
+        {
+        if ( indicator_type !in parts )
+            parts[indicator_type] = NRDBatch($remove=F, $indicator_type=indicator_type,
+                                             $indicators=vector());
+
+        parts[indicator_type]$indicators += indicator;
+        if ( |parts[indicator_type]$indicators| >= WhoisFreaks_NRD::batch_size )
+            {
+            nrd_queue_batch(parts[indicator_type]);
+            delete parts[indicator_type];
+            }
+        }
+    for ( _, batch in parts )
+        nrd_queue_batch(batch);
+    nrd_start_sending(0sec);
     }
 
 @endif
@@ -197,9 +240,9 @@ event nrd_count_reply(node: string, held: count)
 
 event nrd_apply_batch(batch: NRDBatch)
     {
-    for ( _, domain in batch$domains )
+    for ( _, indicator in batch$indicators )
         {
-        local item = Item($indicator=domain, $indicator_type=DOMAIN,
+        local item = Item($indicator=indicator, $indicator_type=batch$indicator_type,
                           $meta=MetaData($source=WhoisFreaks_NRD::nrd_source));
         if ( batch$remove )
             event remove_indicator(item);
