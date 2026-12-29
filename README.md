@@ -205,15 +205,16 @@ indicator in memory, so the retention window is a direct RAM tradeoff on the Zee
 
 | Window | Domains | Standalone sensor | Cluster manager | Each cluster worker |
 |---|---|---|---|---|
-| 7 days | 3.9M | 7 GB | 8 GB | 3 GB |
-| 10 days (default) | 5.5M | 9 GB | 11 GB | 4 GB |
-| 14 days | 7.7M | 13 GB | 15 GB | 5 GB |
-| 30 days | 16.6M | 28 GB | 32 GB | 10 GB |
+| 7 days | 3.9M | 5 GB | 5 GB | 3 GB |
+| 10 days (default) | 5.5M | 7 GB | 7 GB | 4 GB |
+| 14 days | 7.7M | 9 GB | 10 GB | 6 GB |
+| 30 days | 16.6M | 20 GB | 20 GB | 12 GB |
 
-For every million domains that is 1.7 GB on a standalone sensor, 1.9 GB on a cluster's manager and
-0.6 GB on each worker. Memory rises at the first daily refresh and then stays level, so the table gives
-the higher figure. Measured on Zeek 9.0.2 with up to 1 million domains on a standalone sensor and 2
-million on a cluster, then scaled up, so check the memory on your own sensor.
+The 10-day row was measured at full size, with 5.5 million generated domains on Zeek 9.0.2, on a
+standalone sensor and on a cluster with two workers. The other rows are scaled from it: 1.2 GB for every
+million domains on a standalone sensor or a cluster's manager. Memory rises at the first daily refresh
+and then stays level, and the table gives the higher figure. A worker normally needs only about 1 GB for
+10 days. The table shows its peak, when it reconnects by itself and Zeek sends it a full copy.
 
 If a sensor is memory-constrained, shorten `NRD_RETENTION_DAYS`, or drop `cctld` from
 `config.TLD_SETS` to run gTLD-only. On a cluster the manager holds the full intel store and every
@@ -223,8 +224,8 @@ worker holds the list of domains, so size both.
 
 Zeek's Intel framework sends every indicator to the workers separately, and with ZeroMQ (the default
 since Zeek 8.1) large feeds lose domains on the way. `zeek/whoisfreaks-nrd-cluster.zeek` sends our
-domains in batches instead, checks each worker's count about 30 seconds later and sends the full list
-again if something is missing. After a restart, workers need a few minutes to get the whole feed. It
+domains in batches instead, checks each worker's count about 30 seconds later and sends the list again
+if something is missing. After a restart, workers need a few minutes to get the whole feed. It
 works on Zeek 8.0 and newer, and `reporter.log` says so if a worker stays incomplete.
 
 ## What a hit looks like

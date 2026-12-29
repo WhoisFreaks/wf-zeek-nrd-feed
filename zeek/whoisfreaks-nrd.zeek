@@ -64,6 +64,21 @@ hook Intel::filter_item(item: Intel::Item) &priority=5
         break;
     }
 
+# Every domain of a day carries the same source and first-seen date. Let them
+# share one record instead of keeping a copy per domain, which saves memory.
+global shared_meta: table[string] of Intel::MetaData;
+
+hook Intel::filter_item(item: Intel::Item) &priority=-50
+    {
+    if ( item$meta$remove || item$meta$source != nrd_source || ! item$meta?$desc )
+        return;
+
+    if ( item$meta$desc !in shared_meta )
+        shared_meta[item$meta$desc] = item$meta;
+
+    item$meta = shared_meta[item$meta$desc];
+    }
+
 event Intel::match(s: Intel::Seen, items: set[Intel::Item])
     {
     for ( item in items )
